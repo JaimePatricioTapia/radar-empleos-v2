@@ -75,7 +75,7 @@ def score_cv_affinity(offer: dict, skills_profile: dict, cv_evidence: list[dict]
         None,
     )
     role_skill_ids = ROLE_SKILLS.get(role_family, set())
-    role_score = 30.0 if role_skill_ids & cv_skill_ids else (15.0 if role_family is None else 6.0)
+    role_score = 30.0 if role_skill_ids & cv_skill_ids else (5.0 if role_family is None else 6.0)
     if role_skill_ids and role_skill_ids & cv_skill_ids:
         role_score = min(30.0, 18.0 + 12.0 * len(role_skill_ids & cv_skill_ids) / max(1, len(role_skill_ids)))
 
@@ -87,7 +87,7 @@ def score_cv_affinity(offer: dict, skills_profile: dict, cv_evidence: list[dict]
     responsibility_matches = responsibility_ids & cv_skill_ids
     responsibility_score = (
         25.0 * len(responsibility_matches) / len(responsibility_ids)
-        if responsibility_ids else (15.0 if role_family in {"business", "project", "product"} else 10.0)
+        if responsibility_ids else (15.0 if role_family in {"business", "project", "product"} else 5.0)
     )
 
     mining_offer = any(term in job_text for term in (
@@ -101,7 +101,7 @@ def score_cv_affinity(offer: dict, skills_profile: dict, cv_evidence: list[dict]
 
     technical_score = (
         15.0 * len(matched_ids) / len(required_skill_ids)
-        if required_skill_ids else 9.0
+        if required_skill_ids else 5.0
     )
 
     evidence_text = " ".join(
