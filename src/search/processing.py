@@ -351,21 +351,11 @@ def evaluate_top_offers(
     if not settings.gemini_api_key:
         raise ValueError("Falta GEMINI_API_KEY en .env.")
     daily_evaluation_limit = max(1, int(settings.max_daily_evaluations))
-    recent_rows = (client.table("evaluations").select("id").eq("user_id", user_id)
+    recent_rows = (client.table("evaluations").select("id,model").eq("user_id", user_id)
                    .gte("evaluated_at", _rolling_budget_start())
-                   .limit(daily_evaluation_limit).execute().data or [])
-    daily_remaining = max(0, daily_evaluation_limit - len(recent_rows))
-    if daily_remaining == 0:
-        pending = client.rpc(
-            "rank_job_offers_by_cv", {"match_limit": 1}
-        ).execute().data or []
-        return {
-            "ranked": 0, "evaluated": 0, "below_threshold": 0,
-            "minimum_affinity_score": MINIMUM_AFFINITY_SCORE,
-            "skipped_existing": 0, "skipped_excluded": 0,
-            "errors": [], "results": [], "budget_exhausted": bool(pending),
-            "budget_remaining": 0,
-        }
+                   .limit(daily_evaluation_limit + 100).execute().data or [])
+    gemini_used = sum(1 for row in recent_rows if row.get("model") != "local-affinity-v1")
+    daily_remaining = max(0, daily_evaluation_limit - gemini_used)
     cv_rows = (client.table("cv_versions").select("*").eq("user_id", user_id)
                .eq("is_active", True).limit(1).execute().data or [])
     if not cv_rows:
@@ -384,7 +374,7 @@ def evaluate_top_offers(
     )
     learning_profile = build_learning_profile(learning_history)
     ranked = client.rpc("rank_job_offers_by_cv", {
-        "match_limit": max(1, min(int(top_k), daily_remaining, daily_evaluation_limit))
+        "match_limit": max(1, min(int(top_k), 100))
     }).execute().data or []
     ranking_diagnostic = None
     if not ranked:
@@ -399,7 +389,7 @@ def evaluate_top_offers(
             "No hay fragmentos semánticos de ofertas disponibles para evaluar. "
             "La preparación está pendiente o alcanzó su presupuesto diario."
         )
-    stats = {"ranked": len(ranked), "evaluated": 0, "local_only": 0, "below_threshold": 0,
+    stats = {"ranked": len(ranked), "evaluated": 0, "gemini_evaluated": 0, "local_only": 0, "below_threshold": 0,
              "minimum_affinity_score": MINIMUM_AFFINITY_SCORE,
              "skipped_existing": 0, "skipped_excluded": 0,
              "errors": [ranking_diagnostic] if ranking_diagnostic else [],
@@ -503,6 +493,10 @@ def evaluate_top_offers(
             notify_evaluation(candidate_index)
             continue
 
+        if stats["gemini_evaluated"] >= daily_remaining:
+            stats["budget_exhausted"] = True
+            break
+
         evidence_rows = (client.rpc("retrieve_cv_evidence_for_offer", {
             "target_job_offer_id": offer_id, "match_count": CV_EVIDENCE_MATCH_COUNT
         }).execute().data or [])
@@ -585,6 +579,7 @@ def evaluate_top_offers(
                 "sector_category": sector, "raw_metadata": metadata,
             }).eq("id", offer_id).eq("user_id", user_id).execute()
             stats["evaluated"] += 1
+            stats["gemini_evaluated"] += 1
             notify_evaluation(candidate_index)
             if not meets_affinity_threshold(affinity):
                 # Se conserva para la bandeja de revisión; el umbral no elimina oportunidades.
@@ -619,14 +614,14 @@ def evaluate_top_offers(
             notify_evaluation(candidate_index)
     # La compatibilidad profesional manda; el sector solo desempata.
     stats["results"].sort(
-        key=lambda item: (item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"], item["priority_score"]),
+        key=lambda item: (item["priority_score"], item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"]),
         reverse=True,
     )
     stats["review_results"].sort(
-        key=lambda item: (item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"]),
+        key=lambda item: (item["priority_score"], item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"]),
         reverse=True,
     )
-    stats["budget_remaining"] = max(0, daily_remaining - stats["evaluated"])
+    stats["budget_remaining"] = max(0, daily_remaining - stats["gemini_evaluated"])
     if stats["budget_remaining"] == 0:
         # Consulta pgvector/SQL sin Gemini para distinguir cuota agotada de trabajo terminado.
         pending = client.rpc(
