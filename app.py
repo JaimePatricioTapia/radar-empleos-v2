@@ -693,6 +693,8 @@ def render_search_task():
             st.progress(fraction, text=stage_label)
             st.write(
                 f"Evaluadas: **{event.get('evaluated', 0)}** · "
+                f"Gemini: **{event.get('gemini_evaluated', 0)}** · "
+                f"Locales: **{event.get('local_only', 0)}** · "
                 f"Preseleccionadas: **{event.get('ranked', 0)}** · "
                 f"Incidencias: **{event.get('errors', 0)}**"
             )
@@ -804,6 +806,8 @@ def render_search_task():
             )
             st.caption(
                 f"Pendientes de preparación: {preparation.get('pending_remaining', 0)} · "
+                f"Evaluaciones Gemini: {evaluation.get('gemini_evaluated', 0)} · "
+                f"Evaluaciones locales sin Gemini: {evaluation.get('local_only', 0)} · "
                 f"Evaluaciones con incidencias: {len(evaluation.get('errors', []))}"
             )
             for source, values in discovery.get("by_source", {}).items():
