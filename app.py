@@ -995,7 +995,7 @@ try:
     def attractiveness(item):
         value = ((item.get("raw_metadata") or {}).get("evaluation") or {}).get("attractiveness_score")
         return int(value if value is not None else item.get("affinity_score") or -1)
-    inbox.sort(key=lambda item: (item.get("priority_score") or -1, attractiveness(item), item.get("affinity_score") or -1), reverse=True)
+    inbox.sort(key=lambda item: (((item.get("raw_metadata") or {}).get("evaluation") or {}).get("personal_priority_score", item.get("priority_score") or -1), attractiveness(item), item.get("affinity_score") or -1), reverse=True)
     recommended = [item for item in inbox if item.get("affinity_score") is not None and int(item["affinity_score"]) >= MINIMUM_AFFINITY_SCORE]
     review = [item for item in inbox if item.get("affinity_score") is not None and MANUAL_REVIEW_MINIMUM_SCORE <= int(item["affinity_score"]) < MINIMUM_AFFINITY_SCORE]
     lower = [item for item in inbox if item.get("affinity_score") is not None and int(item["affinity_score"]) < MANUAL_REVIEW_MINIMUM_SCORE]
