@@ -498,7 +498,8 @@ def evaluate_top_offers(
 
         if stats["gemini_evaluated"] >= daily_remaining:
             stats["budget_exhausted"] = True
-            break
+            notify_evaluation(candidate_index)
+            continue
 
         evidence_rows = (client.rpc("retrieve_cv_evidence_for_offer", {
             "target_job_offer_id": offer_id, "match_count": CV_EVIDENCE_MATCH_COUNT
