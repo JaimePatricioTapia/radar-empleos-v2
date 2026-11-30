@@ -50,3 +50,15 @@ def test_all_industries_preserves_existing_search_strategy():
         ("Analista Funcional", "Analista Funcional"),
         ("Gestión de proyectos TI", "Gestión de proyectos TI"),
     ]
+
+
+def test_finining_career_results_are_recognized_as_mining_supplier():
+    from src.search.processing import classify_sector
+
+    offer = {
+        "source": "finning",
+        "title": "Analista Funcional",
+        "company": "Finning",
+        "description": "Responsable de análisis de procesos y sistemas.",
+    }
+    assert classify_sector(offer) == "PROVEEDOR_MINERO"
