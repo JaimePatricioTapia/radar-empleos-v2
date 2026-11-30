@@ -448,7 +448,7 @@ def evaluate_top_offers(
                 "strengths": local_affinity.get("matched_skills", []),
                 "gaps": local_affinity.get("missing_skills", []),
                 "hard_constraints": [],
-                "evidence": [],
+                "evidence": local_affinity.get("matched_evidence", []),
                 "uncertainty_notes": [
                     "Evaluación local provisional; no se llamó a Gemini porque la coincidencia curricular inicial fue baja.",
                     "Puede solicitar revisión manual si el aviso contiene responsabilidades que no aparecen en la taxonomía del CV.",
@@ -541,6 +541,9 @@ def evaluate_top_offers(
             # La evaluación generativa se contrasta con el cálculo local basado
             # en evidencia CV. El resultado final conserva ambos componentes.
             affinity = round(0.75 * model_affinity + 0.25 * local_affinity["score"])
+            evaluation["score_match"] = affinity
+            if affinity < 85 and evaluation.get("verdict") == "POSTULAR":
+                evaluation["verdict"] = "POSTULAR CON RESERVAS" if affinity >= 70 else "DESCARTAR"
             evaluation["model_score_match"] = model_affinity
             evaluation["local_evidence_score"] = local_affinity["score"]
             evaluation["affinity_components"] = local_affinity["components"]
