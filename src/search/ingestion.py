@@ -114,7 +114,7 @@ def _stable_hash(offer: dict) -> str:
 
 
 MINING_QUERY_CONTEXT = (
-    "minería", "faena minera", "servicios mineros",
+    'minería OR minera OR minero OR faena OR "servicios mineros"',
 )
 
 
@@ -136,14 +136,13 @@ def _queries_for_source(
             grouped = " OR ".join(f'"{term}"' for term in terms)
             mining_scope = '("minería" OR "minera" OR "minero" OR "faena minera" OR "servicios mineros")'
             return [(f"({grouped}) AND {mining_scope}", "cargos y funciones · ámbito minería")]
-        # Portales generalistas reciben consultas independientes y explícitas de
-        # minería, faenas y proveedores. Se conserva el cargo como etiqueta para
-        # atribuir correctamente la familia funcional en los resultados.
-        queries = []
-        for term in terms:
-            for context in MINING_QUERY_CONTEXT:
-                queries.append((f'"{term}" "{context}"', term))
-        return queries
+        # Una consulta por cargo/función mantiene el coste y la latencia acotados.
+        # El contexto booleano amplía variantes mineras sin lanzar tres barridos
+        # completos por cada portal. Se conserva el término como etiqueta.
+        return [
+            (f'"{term}" ({MINING_QUERY_CONTEXT[0]})', term)
+            for term in terms
+        ]
     if source == "linkedin":
         grouped = " OR ".join(f'"{term}"' for term in terms)
         return [(f"({grouped})", "cargos y funciones agrupados")]
