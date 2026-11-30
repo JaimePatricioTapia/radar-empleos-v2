@@ -132,12 +132,24 @@ def score_cv_affinity(offer: dict, skills_profile: dict, cv_evidence: list[dict]
     skill_labels = {skill_id: label for skill_id, label, _cat, _terms in SKILL_TAXONOMY}
     matched = [skill_labels[item] for item in sorted(matched_ids)]
     missing = [skill_labels[item] for item in sorted(missing_ids)]
+    evidence_by_id = {item.get("id"): item for item in skills_profile.get("skills", [])}
+    matched_evidence = []
+    for skill_id in sorted(matched_ids):
+        skill = evidence_by_id.get(skill_id, {})
+        excerpts = skill.get("evidence") or []
+        matched_evidence.append({
+            "requirement": skill_labels[skill_id],
+            "cv_evidence": excerpts[0].get("excerpt", "Competencia detectada en el CV") if excerpts else "Competencia detectada en el CV",
+            "status": "cumple",
+            "importance": "deseable",
+        })
     return {
         "score": score,
         "components": components,
         "role_family": role_family,
         "matched_skills": matched,
         "missing_skills": missing,
+        "matched_evidence": matched_evidence,
         "evidence_count": sum(
             1 for item in skills_profile.get("skills", [])
             if item.get("id") in matched_ids
