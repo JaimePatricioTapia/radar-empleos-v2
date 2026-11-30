@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
+from datetime import datetime, timezone
 from typing import Any
 
 from src.cv.skills_profile import SKILL_TAXONOMY
@@ -214,6 +215,7 @@ def record_learning_feedback(client: Any, *, user_id: str, offer: dict, status: 
         "status": status,
         "label": "positive" if status == "POSTULADO" else "negative" if status == "DESCARTADO" else "neutral",
         "reason": (reason or "").strip()[:500] or None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     client.table("job_offers").update({"raw_metadata": metadata}).eq(
         "id", offer["id"]
