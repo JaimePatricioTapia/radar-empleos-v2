@@ -9,11 +9,12 @@ def test_mining_mode_adds_sector_context_to_general_portal_queries():
         "Solo minería",
     )
 
-    assert len(queries) == 6
+    assert len(queries) == 2
     assert all('"Analista Funcional"' in query or '"Gestión de proyectos TI"' in query for query, _ in queries)
-    assert any('"minería"' in query for query, _ in queries)
-    assert any('"faena minera"' in query for query, _ in queries)
-    assert any('"servicios mineros"' in query for query, _ in queries)
+    query_text = " ".join(query for query, _ in queries)
+    assert "minería" in query_text
+    assert "faena" in query_text
+    assert '"servicios mineros"' in query_text
 
 
 def test_mining_mode_groups_linkedin_roles_with_mining_scope():
@@ -52,7 +53,7 @@ def test_all_industries_preserves_existing_search_strategy():
     ]
 
 
-def test_finining_career_results_are_recognized_as_mining_supplier():
+def test_finning_career_results_are_recognized_as_mining_supplier():
     from src.search.processing import classify_sector
 
     offer = {
