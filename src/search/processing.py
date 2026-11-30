@@ -481,10 +481,11 @@ def evaluate_top_offers(
                 "cv_version_id": cv_version["id"], "affinity_components": local_affinity["components"],
                 "learned_preference": learned_preference,
                 "attractiveness_score": attractiveness_score(local_score, salary_analysis),
+                "personal_priority_score": round(0.9 * local_score + 0.1 * learned_preference["score"]),
             }
             client.table("job_offers").update({
                 "affinity_score": local_score,
-                "priority_score": round(0.9 * local_score + 0.1 * learned_preference["score"]),
+                "priority_score": _priority_score(local_score, sector),
                 "sector_category": sector, "raw_metadata": metadata,
             }).eq("id", offer_id).eq("user_id", user_id).execute()
             stats["evaluated"] += 1
@@ -545,7 +546,8 @@ def evaluate_top_offers(
             evaluation["affinity_components"] = local_affinity["components"]
             evaluation["affinity_method"] = "gemini_75_local_cv_evidence_25_v1"
             evaluation["learned_preference"] = learned_preference
-            priority = round(0.9 * affinity + 0.1 * learned_preference["score"])
+            priority = _priority_score(affinity, sector)
+            personal_priority = round(0.9 * affinity + 0.1 * learned_preference["score"])
             salary_analysis = analyse_salary(offer.get("salary_text"))
             opportunity_score = attractiveness_score(affinity, salary_analysis)
             evaluation["salary_assessment"] = salary_analysis["label"]
@@ -572,7 +574,7 @@ def evaluate_top_offers(
                 "model_score_match": model_affinity,
                 "local_evidence_score": local_affinity["score"],
                 "learned_preference": learned_preference,
-                "personal_priority_score": priority,
+                "personal_priority_score": personal_priority,
             }
             client.table("job_offers").update({
                 "affinity_score": affinity, "priority_score": priority,
@@ -588,7 +590,7 @@ def evaluate_top_offers(
                     stats.setdefault("review_results", []).append({
                         "id": offer_id, "title": offer["title"], "company": offer.get("company"),
                         "source_url": offer.get("source_url"), "affinity_score": affinity,
-                        "priority_score": priority, "attractiveness_score": opportunity_score,
+                        "priority_score": priority, "personal_priority_score": personal_priority, "attractiveness_score": opportunity_score,
                         "salary_preference": salary_analysis,
                         "sector_category": sector, "verdict": evaluation["verdict"],
                     })
@@ -614,11 +616,11 @@ def evaluate_top_offers(
             notify_evaluation(candidate_index)
     # La compatibilidad profesional manda; el sector solo desempata.
     stats["results"].sort(
-        key=lambda item: (item["priority_score"], item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"]),
+        key=lambda item: (item.get("personal_priority_score", item["priority_score"]), item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"]),
         reverse=True,
     )
     stats["review_results"].sort(
-        key=lambda item: (item["priority_score"], item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"]),
+        key=lambda item: (item.get("personal_priority_score", item["priority_score"]), item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"]),
         reverse=True,
     )
     stats["budget_remaining"] = max(0, daily_remaining - stats["gemini_evaluated"])
