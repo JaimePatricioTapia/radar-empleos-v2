@@ -402,6 +402,8 @@ def evaluate_top_offers(
                 "offers_processed": processed,
                 "offers_total": len(ranked),
                 "evaluated": stats["evaluated"],
+                "gemini_evaluated": stats["gemini_evaluated"],
+                "local_only": stats["local_only"],
                 "errors": len(stats["errors"]),
             })
 
