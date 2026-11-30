@@ -10,6 +10,7 @@ from typing import Callable
 from src.db.repository import upsert_job_offer
 from src.search.sources import CONNECTORS, SOURCE_REGISTRY, canonical_job_url, search_custom_portal
 from src.search.relevance import assess_offer_relevance
+from src.search.processing import classify_sector
 
 logger = logging.getLogger(__name__)
 MAX_PUBLICATION_AGE_DAYS = 14
@@ -129,9 +130,12 @@ def run_discovery(client, *, user_id: str, roles: list[str], sources: list[str],
                   on_offer: Callable[[dict], None] | None = None,
                   role_context: list[dict] | None = None,
                   custom_sources: list[dict] | None = None,
+                  sector_mode: str = "Todas las industrias",
                   should_stop: Callable[[], bool] | None = None,
                   max_age_days: int = MAX_PUBLICATION_AGE_DAYS) -> dict:
     """Descubre y guarda avisos sin evaluar con Gemini."""
+    if sector_mode not in {"Todas las industrias", "Solo minería"}:
+        raise ValueError("Ámbito sectorial no reconocido.")
     roles = [re.sub(r"\s+", " ", role).strip() for role in roles if role and role.strip()]
     functions = [re.sub(r"\s+", " ", item).strip() for item in (functions or []) if item and item.strip()]
     search_terms = list(dict.fromkeys([*roles, *functions]))
@@ -149,7 +153,7 @@ def run_discovery(client, *, user_id: str, roles: list[str], sources: list[str],
     planned_queries = sum(len(_queries_for_source(source, roles, functions)) for source in sources)
     stats = {"queries": planned_queries, "queries_completed": 0, "queries_skipped": 0, "stopped_early": False,
              "total_found": 0, "saved": 0, "duplicates": 0, "stale_skipped": 0,
-             "irrelevant_skipped": 0, "filtered_examples": [],
+             "irrelevant_skipped": 0, "sector_skipped": 0, "filtered_examples": [],
              "publication_date_unknown": 0, "errors": 0, "by_source": {},
              "error_details": [], "offers": []}
     started_at = datetime.now(timezone.utc)
@@ -217,6 +221,7 @@ def run_discovery(client, *, user_id: str, roles: list[str], sources: list[str],
                     "queries_completed": stats["queries_completed"],
                     "queries_total": planned_queries, "offers_found": stats["total_found"],
                     "offers_saved": stats["saved"], "duplicates": stats["duplicates"],
+                        "sector_skipped": stats["sector_skipped"],
                     "errors": stats["errors"], "elapsed_seconds": int((datetime.now(timezone.utc)-started_at).total_seconds()),
                 })
             try:
@@ -246,6 +251,20 @@ def run_discovery(client, *, user_id: str, roles: list[str], sources: list[str],
                                 "reason": relevance_reason,
                             })
                         continue
+                    if sector_mode == "Solo minería":
+                        sector = classify_sector(offer)
+                        if sector not in {"MINERIA", "PROVEEDOR_MINERO"}:
+                            stats["sector_skipped"] += 1
+                            source_stats.setdefault("sector_skipped", 0)
+                            source_stats["sector_skipped"] += 1
+                            if len(stats["filtered_examples"]) < 12:
+                                stats["filtered_examples"].append({
+                                    "title": str(offer.get("title") or "Sin título")[:180],
+                                    "source": source,
+                                    "reason": "Fuera del sector minería",
+                                })
+                            continue
+                        offer["sector_category"] = sector
                     offer["job_hash"] = _stable_hash(offer)
                     # Procedencia auditable de la consulta, almacenada en JSON existente.
                     if source == "linkedin":
