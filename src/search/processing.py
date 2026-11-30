@@ -603,7 +603,7 @@ def evaluate_top_offers(
             stats["results"].append({
                 "id": offer_id, "title": offer["title"], "company": offer.get("company"),
                 "source_url": offer.get("source_url"), "affinity_score": affinity,
-                "priority_score": priority, "attractiveness_score": opportunity_score,
+                "priority_score": priority, "personal_priority_score": personal_priority, "attractiveness_score": opportunity_score,
                 "salary_preference": salary_analysis,
                 "sector_category": sector, "verdict": evaluation["verdict"],
                 "semantic_similarity": candidate.get("semantic_score"),
