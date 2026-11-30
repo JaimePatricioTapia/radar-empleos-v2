@@ -106,6 +106,14 @@ def classify_sector(offer: dict) -> str:
 
     mining_context = any(term in text for term in mining_terms)
     supplier_context = any(term in text for term in supplier_terms)
+    # Algunas bolsas corporativas (por ejemplo Finning Careers) no repiten
+    # "minería" en cada aviso; el empleador/proveedor ya define el contexto.
+    trusted_mining_suppliers = (
+        "finning", "master drilling", "komatsu", "sandvik", "epiroc",
+        "metso", "hexagon mining", "rpmglobal",
+    )
+    if any(term in company for term in trusted_mining_suppliers):
+        return "PROVEEDOR_MINERO"
     if mining_context and supplier_context:
         return "PROVEEDOR_MINERO"
     if mining_context:

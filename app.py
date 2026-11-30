@@ -15,7 +15,9 @@ from src.db.search_preferences import (
     save_search_terms,
     delete_search_term,
 )
-from src.search.ingestion import DEFAULT_SOURCES, DEFAULT_TARGET_ROLES, DEFAULT_TARGET_FUNCTIONS
+from src.search.ingestion import (
+    DEFAULT_SOURCES, DEFAULT_TARGET_ROLES, DEFAULT_TARGET_FUNCTIONS, _queries_for_source,
+)
 from src.search.processing import MINIMUM_AFFINITY_SCORE, MANUAL_REVIEW_MINIMUM_SCORE, classify_sector
 from src.search.task_runner import start_search_task
 from src.search.sources import SOURCE_REGISTRY
@@ -430,11 +432,11 @@ sector_mode = st.selectbox(
     "Ámbito sectorial de la búsqueda",
     options=["Todas las industrias", "Solo minería"],
     index=0,
-    help="Solo minería conserva ofertas vinculadas a empresas, faenas, proyectos u operaciones mineras, aunque el cargo sea de TI, análisis, datos o transformación digital.",
+    help="Solo minería modifica las consultas enviadas a los portales para buscar cargos dentro del contexto minero desde el inicio; además mantiene una validación local de seguridad antes de guardar.",
     key="radar_sector_mode",
 )
 if sector_mode == "Solo minería":
-    st.caption("El filtro se aplica antes de preparar embeddings y evaluar con Gemini. Las ofertas de otros sectores no se guardan en esta búsqueda.")
+    st.caption("Las consultas se construyen con contexto de minería, faenas y servicios mineros desde el inicio. Una validación local adicional evita guardar avisos ajenos al sector.")
 else:
     st.caption("Se buscarán ofertas de cualquier sector, manteniendo los filtros generales de pertinencia y preferencias.")
 
@@ -537,14 +539,13 @@ limit_per_query = st.slider(
     value=15,
     step=5,
 )
-search_term_count = len(list(dict.fromkeys([*selected_roles, *selected_functions])))
 estimated_queries = sum(
-    1 if source == "linkedin" else search_term_count
+    len(_queries_for_source(source, selected_roles, selected_functions, sector_mode))
     for source in selected_sources
 )
 st.caption(
     f"El barrido ejecutará hasta {estimated_queries} consultas de búsqueda. "
-    "LinkedIn agrupa cargos y funciones en una sola consulta para reducir bloqueos por ráfagas."
+    "En modo minería, cada consulta se orienta al sector antes de contactar el portal; LinkedIn agrupa cargos y funciones."
 )
 if derived_profile.get("families"):
     with st.expander("Familias funcionales detectadas en su CV", expanded=True):
