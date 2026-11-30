@@ -366,3 +366,68 @@ def test_discovery_can_search_only_by_functions(monkeypatch):
     assert connector.call_args.args[0] == "Continuidad operacional"
     assert result["queries"] == 1
     assert result["errors"] == 0
+
+    
+def test_mining_mode_keeps_mining_offers_and_skips_unrelated_before_persistence(monkeypatch):
+    from src.search import ingestion
+
+    connector = Mock(return_value=[
+        {"title": "Business Analyst", "company": "Codelco",
+         "source": "linkedin", "source_url": "https://example.com/mining",
+         "description": "Gestión de proyectos y análisis funcional."},
+        {"title": "Business Analyst", "company": "Retail SpA",
+         "source": "linkedin", "source_url": "https://example.com/retail",
+         "description": "Gestión de proyectos y análisis funcional."},
+    ])
+    monkeypatch.setitem(ingestion.CONNECTORS, "linkedin", connector)
+    saved = []
+    monkeypatch.setattr(ingestion, "upsert_job_offer", lambda _client, user_id, offer: (
+        saved.append(offer) or {
+            "id": offer["source_url"], "title": offer["title"], "company": offer["company"],
+            "location": None, "source": "linkedin", "source_url": offer["source_url"],
+            "published_at": offer.get("published_at"),
+        }
+    ))
+
+    result = ingestion.run_discovery(
+        _EmptyClient(), user_id="user-1", roles=["Business Analyst"],
+        sources=["linkedin"], sector_mode="Solo minería",
+    )
+
+    assert result["saved"] == 1
+    assert result["sector_skipped"] == 1
+    assert [item["company"] for item in saved] == ["Codelco"]
+
+
+def test_all_industries_mode_does_not_apply_sector_filter(monkeypatch):
+    from src.search import ingestion
+
+    connector = Mock(return_value=[
+        {"title": "Business Analyst", "company": "Retail SpA",
+         "source": "linkedin", "source_url": "https://example.com/retail",
+         "description": "Gestión de proyectos y análisis funcional."},
+    ])
+    monkeypatch.setitem(ingestion.CONNECTORS, "linkedin", connector)
+    monkeypatch.setattr(ingestion, "upsert_job_offer", lambda _client, user_id, offer: {
+        "id": offer["source_url"], "title": offer["title"], "company": offer["company"],
+        "location": None, "source": "linkedin", "source_url": offer["source_url"],
+        "published_at": offer.get("published_at"),
+    })
+
+    result = ingestion.run_discovery(
+        _EmptyClient(), user_id="user-1", roles=["Business Analyst"],
+        sources=["linkedin"], sector_mode="Todas las industrias",
+    )
+
+    assert result["saved"] == 1
+    assert result["sector_skipped"] == 0
+
+
+def test_sector_mode_rejects_unknown_value():
+    from src.search.ingestion import run_discovery
+
+    with pytest.raises(ValueError, match="Ámbito sectorial"):
+        run_discovery(
+            _EmptyClient(), user_id="user-1", roles=["Analista"],
+            sources=["linkedin"], sector_mode="Minería y proveedores",
+        )

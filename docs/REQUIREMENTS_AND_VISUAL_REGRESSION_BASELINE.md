@@ -599,3 +599,44 @@ Esta mejora reutiliza las tablas y políticas RLS existentes `user_search_portal
 | ID | Fecha | Requisitos | Decisión | Estado |
 |---|---|---|---|---|
 | CHG-2026-011 | 2026-11-26 | RF-056–RF-068, QA-066–QA-074 | El propietario solicita evaluar URLs y términos antes de incorporarlos al stock, impedir portales repetidos o incompatibles y requerir aprobación explícita. | Implementación en rama feature/validated-search-catalogs; pendiente CI, revisión y PR. |
+
+    
+---
+
+## 19. Ámbito sectorial de búsqueda: minería o todas las industrias (CHG-2026-012)
+
+### 19.1 Objetivo
+Permitir que el usuario elija entre una búsqueda transversal y una búsqueda exclusiva de ofertas vinculadas a minería, sin eliminar las capacidades generales del Radar.
+
+### 19.2 Requisitos funcionales
+| ID | Requisito |
+|---|---|
+| RF-069 | La interfaz debe ofrecer exactamente dos modalidades iniciales: «Solo minería» y «Todas las industrias». |
+| RF-070 | «Todas las industrias» debe conservar el comportamiento general existente, sin aplicar un filtro sectorial adicional. |
+| RF-071 | «Solo minería» debe aceptar ofertas clasificadas localmente como MINERIA o PROVEEDOR_MINERO antes de guardar la oferta para preparación semántica. |
+| RF-072 | La clasificación debe considerar título, empresa y descripción; no debe exigir que el nombre del cargo contenga «minería». |
+| RF-073 | Deben conservarse oportunidades funcionales/tecnológicas cuando su empresa, proyecto, faena u operación tenga contexto minero verificable por las señales locales del clasificador. |
+| RF-074 | Las ofertas descartadas por sector no deben generar embeddings ni evaluaciones Gemini, ni persistirse como nuevas ofertas en la búsqueda «Solo minería». |
+| RF-075 | La modalidad seleccionada debe viajar como parámetro explícito al proceso en segundo plano y quedar reflejada en el estado de ejecución. |
+| RF-076 | El filtro sectorial no debe modificar el umbral de afinidad, las preferencias de ubicación, los filtros de fecha ni los límites gratuitos. |
+
+### 19.3 Reglas de clasificación y límites
+- Se reutiliza el clasificador determinístico local existente; esta mejora no incorpora llamadas Gemini adicionales, catálogos externos ni dependencias de pago.
+- Se incluyen ofertas clasificadas como MINERIA y PROVEEDOR_MINERO; se excluyen las demás.
+- La clasificación es heurística y depende de las señales presentes en título, empresa y descripción. Una descripción escasa o ambigua puede provocar falsos negativos; la interfaz no debe prometer cobertura total.
+- La modalidad se aplica a ofertas obtenidas en la ejecución actual. No reclasifica ni elimina retroactivamente ofertas históricas ya guardadas.
+- No se crean tablas, columnas, políticas RLS ni cambios de datos en Supabase.
+
+### 19.4 Pruebas de aceptación
+| ID | Escenario | Resultado esperado |
+|---|---|---|
+| QA-075 | Seleccionar «Solo minería» y recibir Business Analyst en Codelco | Se guarda para preparación aunque el título no diga minería. |
+| QA-076 | Seleccionar «Solo minería» y recibir Business Analyst en empresa sin señales mineras | Se omite antes de persistir y se incrementa sector_skipped. |
+| QA-077 | Seleccionar «Todas las industrias» y recibir oferta de retail | Se conserva el comportamiento general y la oferta se guarda. |
+| QA-078 | Enviar un modo sectorial no reconocido | La búsqueda falla con validación explícita, sin asumir una modalidad. |
+| QA-079 | Comparar ambas modalidades | No cambian los filtros de afinidad, fecha, ubicación ni los límites de cuota. |
+
+### 19.5 Registro de cambio
+| ID | Fecha | Requisitos | Decisión | Estado |
+|---|---|---|---|---|
+| CHG-2026-012 | 2026-11-30 | RF-069–RF-076, QA-075–QA-079 | Implementar inicialmente solo «Solo minería» y «Todas las industrias», sin nuevas tablas ni cambios de esquema. | Implementación en rama feature/mining-industry-search-mode; pendiente CI y revisión. |
