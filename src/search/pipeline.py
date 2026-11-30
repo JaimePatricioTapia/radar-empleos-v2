@@ -23,6 +23,7 @@ def run_full_search_pipeline(
     functions: list[str] | None = None,
     role_context: list[dict] | None = None,
     custom_sources: list[dict] | None = None,
+    sector_mode: str = "Todas las industrias",
     limit_per_query: int = 10,
     progress: Callable[[str], None] | None = None,
     on_progress: Callable[[dict], None] | None = None,
@@ -72,6 +73,7 @@ def run_full_search_pipeline(
         sources=sources,
         role_context=role_context,
         custom_sources=custom_sources,
+        sector_mode=sector_mode,
         limit_per_query=limit_per_query,
         progress=progress,
         on_progress=on_progress,
@@ -86,6 +88,8 @@ def run_full_search_pipeline(
         queries_skipped=discovery.get("queries_skipped", 0),
         offers_found=discovery.get("total_found", 0),
         offers_saved=discovery.get("saved", 0),
+        sector_skipped=discovery.get("sector_skipped", 0),
+        sector_mode=sector_mode,
         stopped_early=bool(discovery.get("stopped_early")),
     )
     emit_stage("preparation", status="running", message="Preparando descripciones y embeddings")
