@@ -24,6 +24,7 @@ from src.search.sources import SOURCE_REGISTRY
 from src.search.catalog_validation import evaluate_portal_candidate, validate_new_search_terms
 from src.search.role_families import derive_role_families
 from src.cv.skills_profile import derive_skills_profile
+from src.evaluation.affinity_learning import record_learning_feedback
 
 st.set_page_config(page_title="Radar de Empleos 2.0", page_icon="🎯", layout="wide")
 
@@ -692,6 +693,8 @@ def render_search_task():
             st.progress(fraction, text=stage_label)
             st.write(
                 f"Evaluadas: **{event.get('evaluated', 0)}** · "
+                f"Gemini: **{event.get('gemini_evaluated', 0)}** · "
+                f"Locales: **{event.get('local_only', 0)}** · "
                 f"Preseleccionadas: **{event.get('ranked', 0)}** · "
                 f"Incidencias: **{event.get('errors', 0)}**"
             )
@@ -803,6 +806,8 @@ def render_search_task():
             )
             st.caption(
                 f"Pendientes de preparación: {preparation.get('pending_remaining', 0)} · "
+                f"Evaluaciones Gemini: {evaluation.get('gemini_evaluated', 0)} · "
+                f"Evaluaciones locales sin Gemini: {evaluation.get('local_only', 0)} · "
                 f"Evaluaciones con incidencias: {len(evaluation.get('errors', []))}"
             )
             for source, values in discovery.get("by_source", {}).items():
@@ -880,12 +885,21 @@ def render_offer_card(item, evaluation_record=None):
     if attractiveness is None and score is not None:
         attractiveness = score
     salary = evaluation_meta.get("salary_preference") or {}
+    learned = evaluation_meta.get("learned_preference") or {}
     with st.container(border=True):
         st.markdown(f"**{item['title']}**")
         st.write(f"{item.get('company') or 'Empresa no informada'} · {item.get('sector_category') or 'POR_CLASIFICAR'}")
         metric_cols = st.columns(2)
         metric_cols[0].metric("Afinidad profesional", f"{score}/100" if score is not None else "Pendiente")
         metric_cols[1].metric("Atractivo ajustado", f"{attractiveness}/100" if attractiveness is not None else "Pendiente")
+        if learned.get("active"):
+            st.caption(
+                f"Aprendizaje de preferencias: {learned.get('score', 50)}/100 "
+                f"({learned.get('examples', 0)} decisiones registradas). "
+                "No modifica la afinidad demostrada por el CV."
+            )
+        if evaluation_meta.get("model") == "local-affinity-v1":
+            st.caption("Evaluación local provisional: se evitó una llamada a Gemini por baja coincidencia curricular inicial.")
         salary_text = item.get("salary_text")
         if salary.get("label"):
             st.caption(f"Renta: {salary.get('label')}")
@@ -947,6 +961,10 @@ def render_offer_card(item, evaluation_record=None):
                     "new_status": new_status,
                     "reason": reason.strip() or None
                 }).execute()
+                record_learning_feedback(
+                    client, user_id=user["id"], offer=item,
+                    status=new_status, reason=reason,
+                )
                 if new_status == "POSTULADO":
                     client.table("applications").upsert({
                         "user_id": user["id"], "job_offer_id": item["id"],
@@ -981,7 +999,7 @@ try:
     def attractiveness(item):
         value = ((item.get("raw_metadata") or {}).get("evaluation") or {}).get("attractiveness_score")
         return int(value if value is not None else item.get("affinity_score") or -1)
-    inbox.sort(key=lambda item: (attractiveness(item), item.get("affinity_score") or -1, item.get("priority_score") or -1), reverse=True)
+    inbox.sort(key=lambda item: (((item.get("raw_metadata") or {}).get("evaluation") or {}).get("personal_priority_score", item.get("priority_score") or -1), attractiveness(item), item.get("affinity_score") or -1), reverse=True)
     recommended = [item for item in inbox if item.get("affinity_score") is not None and int(item["affinity_score"]) >= MINIMUM_AFFINITY_SCORE]
     review = [item for item in inbox if item.get("affinity_score") is not None and MANUAL_REVIEW_MINIMUM_SCORE <= int(item["affinity_score"]) < MINIMUM_AFFINITY_SCORE]
     lower = [item for item in inbox if item.get("affinity_score") is not None and int(item["affinity_score"]) < MANUAL_REVIEW_MINIMUM_SCORE]

@@ -12,6 +12,9 @@ from src.evaluation.evaluator import evaluate_offer, GeminiEvaluationDeferred
 from src.search.job_chunker import chunk_job_description
 from src.search.salary import analyse_salary, attractiveness_score
 from src.cv.skills_profile import derive_skills_profile
+from src.evaluation.affinity_learning import (
+    build_learning_profile, score_cv_affinity, score_learned_preference,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -349,20 +352,10 @@ def evaluate_top_offers(
         raise ValueError("Falta GEMINI_API_KEY en .env.")
     daily_evaluation_limit = max(1, int(settings.max_daily_evaluations))
     recent_rows = (client.table("evaluations").select("id").eq("user_id", user_id)
+                   .neq("model", "local-affinity-v1")
                    .gte("evaluated_at", _rolling_budget_start())
                    .limit(daily_evaluation_limit).execute().data or [])
     daily_remaining = max(0, daily_evaluation_limit - len(recent_rows))
-    if daily_remaining == 0:
-        pending = client.rpc(
-            "rank_job_offers_by_cv", {"match_limit": 1}
-        ).execute().data or []
-        return {
-            "ranked": 0, "evaluated": 0, "below_threshold": 0,
-            "minimum_affinity_score": MINIMUM_AFFINITY_SCORE,
-            "skipped_existing": 0, "skipped_excluded": 0,
-            "errors": [], "results": [], "budget_exhausted": bool(pending),
-            "budget_remaining": 0,
-        }
     cv_rows = (client.table("cv_versions").select("*").eq("user_id", user_id)
                .eq("is_active", True).limit(1).execute().data or [])
     if not cv_rows:
@@ -372,8 +365,16 @@ def evaluate_top_offers(
                      .eq("user_id", user_id).eq("cv_version_id", cv_version["id"])
                      .limit(500).execute().data or [])
     skills_profile = derive_skills_profile(cv_chunk_rows)
+    learning_history = (
+        client.table("job_offers")
+        .select("title,sector_category,lifecycle_status")
+        .eq("user_id", user_id)
+        .in_("lifecycle_status", ["POSTULADO", "DESCARTADO"])
+        .limit(500).execute().data or []
+    )
+    learning_profile = build_learning_profile(learning_history)
     ranked = client.rpc("rank_job_offers_by_cv", {
-        "match_limit": max(1, min(int(top_k), daily_remaining, daily_evaluation_limit))
+        "match_limit": max(1, min(int(top_k), 100))
     }).execute().data or []
     ranking_diagnostic = None
     if not ranked:
@@ -388,7 +389,7 @@ def evaluate_top_offers(
             "No hay fragmentos semánticos de ofertas disponibles para evaluar. "
             "La preparación está pendiente o alcanzó su presupuesto diario."
         )
-    stats = {"ranked": len(ranked), "evaluated": 0, "below_threshold": 0,
+    stats = {"ranked": len(ranked), "evaluated": 0, "gemini_evaluated": 0, "local_only": 0, "below_threshold": 0,
              "minimum_affinity_score": MINIMUM_AFFINITY_SCORE,
              "skipped_existing": 0, "skipped_excluded": 0,
              "errors": [ranking_diagnostic] if ranking_diagnostic else [],
@@ -401,6 +402,8 @@ def evaluate_top_offers(
                 "offers_processed": processed,
                 "offers_total": len(ranked),
                 "evaluated": stats["evaluated"],
+                "gemini_evaluated": stats["gemini_evaluated"],
+                "local_only": stats["local_only"],
                 "errors": len(stats["errors"]),
             })
 
@@ -433,6 +436,71 @@ def evaluate_top_offers(
             stats["skipped_excluded"] += 1
             notify_evaluation(candidate_index)
             continue
+        offer["sector_category"] = sector
+        local_affinity = score_cv_affinity(offer, skills_profile, cv_chunk_rows)
+        learned_preference = score_learned_preference(offer, learning_profile)
+        # Las ofertas con evidencia curricular local muy débil no consumen una
+        # generación Gemini. Se conserva una evaluación provisional explicable.
+        if local_affinity["score"] < 35:
+            local_score = int(local_affinity["score"])
+            local_evaluation = {
+                "score_match": local_score,
+                "verdict": "DESCARTAR" if local_score < 70 else "POSTULAR CON RESERVAS",
+                "role_detected": local_affinity.get("role_family") or "No identificado",
+                "strengths": local_affinity.get("matched_skills", []),
+                "gaps": local_affinity.get("missing_skills", []),
+                "hard_constraints": [],
+                "evidence": local_affinity.get("matched_evidence", []),
+                "uncertainty_notes": [
+                    "Evaluación local provisional; no se llamó a Gemini porque la coincidencia curricular inicial fue baja.",
+                    "Puede solicitar revisión manual si el aviso contiene responsabilidades que no aparecen en la taxonomía del CV.",
+                ],
+                "salary_assessment": "Pendiente",
+                "cv_focus_recommendation": "Revisar el requisito principal y la evidencia del CV antes de descartar definitivamente.",
+                "ats_keywords": local_affinity.get("matched_skills", []),
+                "affinity_components": local_affinity["components"],
+                "affinity_method": local_affinity["method"],
+            }
+            salary_analysis = analyse_salary(offer.get("salary_text"))
+            local_evaluation["salary_assessment"] = salary_analysis["label"]
+            local_evaluation["salary_preference"] = salary_analysis
+            local_run = {
+                "evaluation": local_evaluation,
+                "model": "local-affinity-v1",
+                "prompt_version": "local-affinity-v1",
+                "evaluated_at": datetime.now(timezone.utc).isoformat(),
+                "cv_hash": cv_version["cv_hash"],
+                "offer_hash": offer.get("job_hash"),
+                "evidence_chunk_ids": [],
+            }
+            saved = save_evaluation(
+                client, user_id=user_id, offer_id=offer_id,
+                cv_version_id=cv_version["id"], run=local_run,
+            )
+            metadata = offer.get("raw_metadata") or {}
+            metadata["evaluation"] = {
+                "evaluation_id": saved["id"], "model": "local-affinity-v1",
+                "cv_version_id": cv_version["id"], "affinity_components": local_affinity["components"],
+                "learned_preference": learned_preference,
+                "attractiveness_score": attractiveness_score(local_score, salary_analysis),
+                "personal_priority_score": round(0.9 * local_score + 0.1 * learned_preference["score"]),
+            }
+            client.table("job_offers").update({
+                "affinity_score": local_score,
+                "priority_score": _priority_score(local_score, sector),
+                "sector_category": sector, "raw_metadata": metadata,
+            }).eq("id", offer_id).eq("user_id", user_id).execute()
+            stats["evaluated"] += 1
+            stats.setdefault("local_only", 0)
+            stats["local_only"] += 1
+            notify_evaluation(candidate_index)
+            continue
+
+        if stats["gemini_evaluated"] >= daily_remaining:
+            stats["budget_exhausted"] = True
+            notify_evaluation(candidate_index)
+            continue
+
         evidence_rows = (client.rpc("retrieve_cv_evidence_for_offer", {
             "target_job_offer_id": offer_id, "match_count": CV_EVIDENCE_MATCH_COUNT
         }).execute().data or [])
@@ -472,8 +540,20 @@ def evaluate_top_offers(
                 evidence,
             )
             evaluation = run["evaluation"]
-            affinity = int(evaluation["score_match"])
+            model_affinity = int(evaluation["score_match"])
+            # La evaluación generativa se contrasta con el cálculo local basado
+            # en evidencia CV. El resultado final conserva ambos componentes.
+            affinity = round(0.75 * model_affinity + 0.25 * local_affinity["score"])
+            evaluation["score_match"] = affinity
+            if affinity < 85 and evaluation.get("verdict") == "POSTULAR":
+                evaluation["verdict"] = "POSTULAR CON RESERVAS" if affinity >= 70 else "DESCARTAR"
+            evaluation["model_score_match"] = model_affinity
+            evaluation["local_evidence_score"] = local_affinity["score"]
+            evaluation["affinity_components"] = local_affinity["components"]
+            evaluation["affinity_method"] = "gemini_75_local_cv_evidence_25_v1"
+            evaluation["learned_preference"] = learned_preference
             priority = _priority_score(affinity, sector)
+            personal_priority = round(0.9 * affinity + 0.1 * learned_preference["score"])
             salary_analysis = analyse_salary(offer.get("salary_text"))
             opportunity_score = attractiveness_score(affinity, salary_analysis)
             evaluation["salary_assessment"] = salary_analysis["label"]
@@ -496,12 +576,18 @@ def evaluate_top_offers(
                 "role_detected": evaluation.get("role_detected"),
                 "salary_preference": salary_analysis,
                 "attractiveness_score": opportunity_score,
+                "affinity_components": local_affinity["components"],
+                "model_score_match": model_affinity,
+                "local_evidence_score": local_affinity["score"],
+                "learned_preference": learned_preference,
+                "personal_priority_score": personal_priority,
             }
             client.table("job_offers").update({
                 "affinity_score": affinity, "priority_score": priority,
                 "sector_category": sector, "raw_metadata": metadata,
             }).eq("id", offer_id).eq("user_id", user_id).execute()
             stats["evaluated"] += 1
+            stats["gemini_evaluated"] += 1
             notify_evaluation(candidate_index)
             if not meets_affinity_threshold(affinity):
                 # Se conserva para la bandeja de revisión; el umbral no elimina oportunidades.
@@ -510,7 +596,7 @@ def evaluate_top_offers(
                     stats.setdefault("review_results", []).append({
                         "id": offer_id, "title": offer["title"], "company": offer.get("company"),
                         "source_url": offer.get("source_url"), "affinity_score": affinity,
-                        "priority_score": priority, "attractiveness_score": opportunity_score,
+                        "priority_score": priority, "personal_priority_score": personal_priority, "attractiveness_score": opportunity_score,
                         "salary_preference": salary_analysis,
                         "sector_category": sector, "verdict": evaluation["verdict"],
                     })
@@ -518,7 +604,7 @@ def evaluate_top_offers(
             stats["results"].append({
                 "id": offer_id, "title": offer["title"], "company": offer.get("company"),
                 "source_url": offer.get("source_url"), "affinity_score": affinity,
-                "priority_score": priority, "attractiveness_score": opportunity_score,
+                "priority_score": priority, "personal_priority_score": personal_priority, "attractiveness_score": opportunity_score,
                 "salary_preference": salary_analysis,
                 "sector_category": sector, "verdict": evaluation["verdict"],
                 "semantic_similarity": candidate.get("semantic_score"),
@@ -536,14 +622,14 @@ def evaluate_top_offers(
             notify_evaluation(candidate_index)
     # La compatibilidad profesional manda; el sector solo desempata.
     stats["results"].sort(
-        key=lambda item: (item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"], item["priority_score"]),
+        key=lambda item: (item.get("personal_priority_score", item["priority_score"]), item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"]),
         reverse=True,
     )
     stats["review_results"].sort(
-        key=lambda item: (item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"]),
+        key=lambda item: (item.get("personal_priority_score", item["priority_score"]), item.get("attractiveness_score", item["affinity_score"]), item["affinity_score"]),
         reverse=True,
     )
-    stats["budget_remaining"] = max(0, daily_remaining - stats["evaluated"])
+    stats["budget_remaining"] = max(0, daily_remaining - stats["gemini_evaluated"])
     if stats["budget_remaining"] == 0:
         # Consulta pgvector/SQL sin Gemini para distinguir cuota agotada de trabajo terminado.
         pending = client.rpc(

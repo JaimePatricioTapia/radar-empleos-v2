@@ -82,6 +82,7 @@ def evaluate_job_offer(offer: dict, *, client, user_id: str) -> dict:
     daily_limit = max(1, int(settings.max_daily_evaluations))
     recent = (
         client.table("evaluations").select("id").eq("user_id", user_id)
+        .neq("model", "local-affinity-v1")
         .gte("evaluated_at", _rolling_budget_start())
         .limit(daily_limit).execute().data or []
     )
