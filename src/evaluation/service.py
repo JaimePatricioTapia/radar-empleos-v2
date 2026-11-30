@@ -81,11 +81,12 @@ def evaluate_job_offer(offer: dict, *, client, user_id: str) -> dict:
 
     daily_limit = max(1, int(settings.max_daily_evaluations))
     recent = (
-        client.table("evaluations").select("id").eq("user_id", user_id)
+        client.table("evaluations").select("id,model").eq("user_id", user_id)
         .gte("evaluated_at", _rolling_budget_start())
-        .limit(daily_limit).execute().data or []
+        .limit(1000).execute().data or []
     )
-    if len(recent) >= daily_limit:
+    gemini_recent = [row for row in recent if row.get("model") != "local-affinity-v1"]
+    if len(gemini_recent) >= daily_limit:
         raise RuntimeError(
             "Se alcanzó el límite preventivo gratuito de evaluaciones configurado en las "
             "últimas 24 horas. No se llamó a Gemini; inténtelo cuando se renueve la ventana."
