@@ -351,11 +351,11 @@ def evaluate_top_offers(
     if not settings.gemini_api_key:
         raise ValueError("Falta GEMINI_API_KEY en .env.")
     daily_evaluation_limit = max(1, int(settings.max_daily_evaluations))
-    recent_rows = (client.table("evaluations").select("id,model").eq("user_id", user_id)
+    recent_rows = (client.table("evaluations").select("id").eq("user_id", user_id)
+                   .neq("model", "local-affinity-v1")
                    .gte("evaluated_at", _rolling_budget_start())
-                   .limit(daily_evaluation_limit + 100).execute().data or [])
-    gemini_used = sum(1 for row in recent_rows if row.get("model") != "local-affinity-v1")
-    daily_remaining = max(0, daily_evaluation_limit - gemini_used)
+                   .limit(daily_evaluation_limit).execute().data or [])
+    daily_remaining = max(0, daily_evaluation_limit - len(recent_rows))
     cv_rows = (client.table("cv_versions").select("*").eq("user_id", user_id)
                .eq("is_active", True).limit(1).execute().data or [])
     if not cv_rows:
