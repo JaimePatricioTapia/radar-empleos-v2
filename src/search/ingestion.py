@@ -113,9 +113,37 @@ def _stable_hash(offer: dict) -> str:
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
-def _queries_for_source(source: str, roles: list[str], functions: list[str] | None = None) -> list[tuple[str, str]]:
-    """Combina cargos y funciones; LinkedIn conserva una única consulta agrupada."""
+MINING_QUERY_CONTEXT = (
+    "minería", "faena minera", "servicios mineros",
+)
+
+
+def _queries_for_source(
+    source: str,
+    roles: list[str],
+    functions: list[str] | None = None,
+    sector_mode: str = "Todas las industrias",
+) -> list[tuple[str, str]]:
+    """Construye consultas por sector; en modo minería restringe la búsqueda desde el origen."""
     terms = list(dict.fromkeys([*roles, *(functions or [])]))
+    if not terms:
+        return []
+    if sector_mode == "Solo minería":
+        # Portales corporativos ya pertenecen a una empresa minera/proveedora.
+        if source in {"codelco", "finning"}:
+            return [(term, term) for term in terms]
+        if source == "linkedin":
+            grouped = " OR ".join(f'"{term}"' for term in terms)
+            mining_scope = '("minería" OR "minera" OR "minero" OR "faena minera" OR "servicios mineros")'
+            return [(f"({grouped}) AND {mining_scope}", "cargos y funciones · ámbito minería")]
+        # Portales generalistas reciben consultas independientes y explícitas de
+        # minería, faenas y proveedores. Se conserva el cargo como etiqueta para
+        # atribuir correctamente la familia funcional en los resultados.
+        queries = []
+        for term in terms:
+            for context in MINING_QUERY_CONTEXT:
+                queries.append((f'"{term}" "{context}"', term))
+        return queries
     if source == "linkedin":
         grouped = " OR ".join(f'"{term}"' for term in terms)
         return [(f"({grouped})", "cargos y funciones agrupados")]
@@ -150,7 +178,7 @@ def run_discovery(client, *, user_id: str, roles: list[str], sources: list[str],
     if not search_terms or not sources:
         raise ValueError("Seleccione al menos un cargo o función y un portal.")
     limit_per_query = max(1, min(int(limit_per_query), 30))
-    planned_queries = sum(len(_queries_for_source(source, roles, functions)) for source in sources)
+    planned_queries = sum(len(_queries_for_source(source, roles, functions, sector_mode)) for source in sources)
     stats = {"queries": planned_queries, "queries_completed": 0, "queries_skipped": 0, "stopped_early": False,
              "total_found": 0, "saved": 0, "duplicates": 0, "stale_skipped": 0,
              "irrelevant_skipped": 0, "sector_skipped": 0, "filtered_examples": [],
@@ -179,7 +207,7 @@ def run_discovery(client, *, user_id: str, roles: list[str], sources: list[str],
             label, connector_name = SOURCE_REGISTRY[source]
             connector = CONNECTORS[connector_name]
         source_stats = {"found": 0, "saved": 0, "duplicates": 0, "irrelevant_skipped": 0, "errors": 0}
-        source_queries = _queries_for_source(source, roles, functions)
+        source_queries = _queries_for_source(source, roles, functions, sector_mode)
         consecutive_errors = 0
         for query_index, (query, query_label) in enumerate(source_queries):
             if should_stop and should_stop():
