@@ -426,6 +426,18 @@ with st.expander("＋ Administrar portales personalizados", expanded=False):
     else:
         st.caption("Todavía no hay portales personalizados guardados.")
 
+sector_mode = st.selectbox(
+    "Ámbito sectorial de la búsqueda",
+    options=["Todas las industrias", "Solo minería"],
+    index=0,
+    help="Solo minería conserva ofertas vinculadas a empresas, faenas, proyectos u operaciones mineras, aunque el cargo sea de TI, análisis, datos o transformación digital.",
+    key="radar_sector_mode",
+)
+if sector_mode == "Solo minería":
+    st.caption("El filtro se aplica antes de preparar embeddings y evaluar con Gemini. Las ofertas de otros sectores no se guardan en esta búsqueda.")
+else:
+    st.caption("Se buscarán ofertas de cualquier sector, manteniendo los filtros generales de pertinencia y preferencias.")
+
 source_labels = {key: label for key, (label, _) in SOURCE_REGISTRY.items()}
 source_labels.update({item["id"]: item["name"] for item in custom_sources})
 source_options = list(SOURCE_REGISTRY) + [item["id"] for item in custom_sources]
@@ -602,6 +614,7 @@ if run_pipeline:
         limit_per_query=limit_per_query,
         role_context=role_context,
         custom_sources=custom_sources,
+        sector_mode=sector_mode,
     )
 
 @st.fragment(run_every="1s")
